@@ -1,0 +1,133 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: 220 38% 3.5%;
+  --foreground: 0 0% 100%;
+  --card: 218 28% 7%;
+  --card-foreground: 0 0% 100%;
+  --popover: 218 28% 7%;
+  --popover-foreground: 0 0% 100%;
+  --primary: 355 100% 57%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 217 24% 11%;
+  --secondary-foreground: 0 0% 100%;
+  --muted: 217 22% 13%;
+  --muted-foreground: 216 14% 70%;
+  --accent: 355 100% 57%;
+  --accent-foreground: 0 0% 100%;
+  --destructive: 355 82% 44%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 218 18% 16%;
+  --input: 218 22% 12%;
+  --ring: 355 100% 57%;
+  --radius: 0.75rem;
+}
+
+body {
+  background-color: #090D16;
+  color: #F7F8FC;
+  font-family: "Inter", "Geist", "Helvetica Neue", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+/* AI BuildSpace Spec Colors & Surface Utility Classes (Section 2) */
+.bg-app {
+  background-color: #090D16;
+}
+
+.bg-surface-main {
+  background-color: #111827;
+}
+
+.bg-surface-raised {
+  background-color: #182131;
+}
+
+.bg-surface-elevated {
+  background-color: #202B3D;
+}
+
+.border-cad {
+  border-color: #283449;
+}
+
+.text-cad-main {
+  color: #F7F8FC;
+}
+
+.text-cad-sec {
+  color: #AAB4C5;
+}
+
+.text-cad-muted {
+  color: #748197;
+}
+
+.text-cad-red {
+  color: #FF1738;
+}
+
+.bg-cad-red {
+  background-color: #FF1738;
+}
+
+.hover\:bg-cad-red-hover:hover {
+  background-color: #E30F2F;
+}
+
+/* Custom Cinematic Glass & Architectural Glow Utilities (Sections 3 & 5) */
+.agy-glass {
+  background: rgba(17, 24, 39, 0.85);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid #283449;
+  box-shadow: 0 16px 40px -10px rgba(0, 0, 0, 0.75);
+}
+
+.agy-glass-subtle {
+  background: rgba(24, 33, 49, 0.75);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(40, 52, 73, 0.8);
+}
+
+.agy-red-glow {
+  box-shadow: 0 0 20px rgba(255, 23, 56, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.agy-red-border-glow {
+  border-color: rgba(255, 23, 56, 0.65) !important;
+  box-shadow: 0 0 20px rgba(255, 23, 56, 0.3);
+}
+
+@keyframes scanline {
+  0% {
+    transform: translateY(-100%);
+  }
+  100% {
+    transform: translateY(100%);
+  }
+}
+
+.animate-scanline {
+  animation: scanline 2.4s ease-in-out infinite;
+}
+
+/* Subtle Architectural Scrollbars */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: #090D16;
+}
+::-webkit-scrollbar-thumb {
+  background: #283449;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #FF1738;
+}
