@@ -81,6 +81,53 @@ STYLE_THEMES: Dict[str, Dict[str, Any]] = {
     },
 }
 
+# A broad, deterministic style library. These are editable material palettes rather
+# than generated renders; each palette stays inside the project's existing asset
+# catalog so applying one never introduces dangling material references.
+_STYLE_PRESETS = [
+    ("MODERN_MINIMAL", "Modern Minimalist", "Crisp white walls, restrained contrast and natural oak.", "mat-wood-oak", "mat-paint-white", "mat-wood-oak", "mat-paint-ivory", "mat-tile-slate", "mat-paint-white", "#D6D3D1"),
+    ("JAPANDI_CALM", "Japandi Calm", "Quiet oak, warm ivory and soft sage accents.", "mat-wood-oak", "mat-paint-ivory", "mat-wood-oak", "mat-paint-sage", "mat-tile-slate", "mat-paint-sand", "#B69B7D"),
+    ("INDUSTRIAL_LOFT", "Industrial Loft", "Slate floors, charcoal stone and strong walnut accents.", "mat-marble-nero", "mat-paint-sand", "mat-wood-walnut", "mat-paint-sand", "mat-tile-slate", "mat-stucco-warm", "#494949"),
+    ("MID_CENTURY", "Mid-Century Modern", "Warm timber, earthy terracotta and clean ivory walls.", "mat-wood-walnut", "mat-paint-ivory", "mat-wood-oak", "mat-paint-sand", "mat-tile-terracotta", "mat-stucco-warm", "#B66A46"),
+    ("ART_DECO", "Art Deco", "Polished dark stone, ivory surfaces and walnut detailing.", "mat-marble-nero", "mat-paint-ivory", "mat-wood-walnut", "mat-paint-sand", "mat-marble-carrara", "mat-stucco-warm", "#C49A6C"),
+    ("MEDITERRANEAN", "Mediterranean", "Sun-warmed sand, terracotta tile and pale plaster.", "mat-tile-terracotta", "mat-paint-sand", "mat-wood-oak", "mat-paint-ivory", "mat-tile-terracotta", "mat-stucco-warm", "#C77752"),
+    ("BOHEMIAN_EARTH", "Bohemian Earth", "Earthy clay tile, botanical sage and natural wood.", "mat-tile-terracotta", "mat-paint-sage", "mat-wood-oak", "mat-paint-sand", "mat-tile-terracotta", "mat-stucco-warm", "#A75F45"),
+    ("COASTAL_LIGHT", "Coastal Light", "Bright white walls, pale stone and airy natural finishes.", "mat-marble-carrara", "mat-paint-white", "mat-wood-oak", "mat-paint-white", "mat-marble-carrara", "mat-stucco-warm", "#B8C5C9"),
+    ("FARMHOUSE_MODERN", "Modern Farmhouse", "Natural oak, warm ivory and relaxed sand tones.", "mat-wood-oak", "mat-paint-ivory", "mat-wood-oak", "mat-paint-sand", "mat-tile-slate", "mat-stucco-warm", "#A58B72"),
+    ("RUSTIC_CRAFT", "Rustic Craft", "Deep walnut, textured warm walls and honest materials.", "mat-wood-walnut", "mat-paint-sand", "mat-wood-walnut", "mat-paint-ivory", "mat-tile-terracotta", "mat-stucco-warm", "#78543C"),
+    ("TRANSITIONAL_SOFT", "Soft Transitional", "Balanced ivory, oak and classic stone finishes.", "mat-marble-carrara", "mat-paint-ivory", "mat-wood-oak", "mat-paint-sand", "mat-marble-carrara", "mat-stucco-warm", "#B6A18A"),
+    ("CLASSIC_TRADITIONAL", "Classic Traditional", "Timeless walnut and polished marble with warm neutral walls.", "mat-marble-carrara", "mat-paint-sand", "mat-wood-walnut", "mat-paint-ivory", "mat-marble-nero", "mat-stucco-warm", "#704B36"),
+    ("WABI_SABI", "Wabi-Sabi", "Muted natural textures, earthy sand and quiet timber.", "mat-tile-slate", "mat-paint-sand", "mat-wood-oak", "mat-paint-sand", "mat-tile-slate", "mat-stucco-warm", "#9A8069"),
+    ("MUGHAL_HERITAGE", "Mughal Heritage", "Rich walnut, stone surfaces and warm heritage colors.", "mat-marble-nero", "mat-paint-sand", "mat-wood-walnut", "mat-paint-sage", "mat-marble-carrara", "mat-stucco-warm", "#8E573E"),
+    ("DESERT_CONTEMPORARY", "Desert Contemporary", "Sandstone tones, clay accents and heat-aware natural finishes.", "mat-tile-terracotta", "mat-paint-sand", "mat-wood-walnut", "mat-paint-ivory", "mat-tile-slate", "mat-stucco-warm", "#BC7957"),
+    ("TROPICAL_BIOPHILIC", "Tropical Biophilic", "Sage walls, natural timber and leafy, grounded accents.", "mat-wood-oak", "mat-paint-sage", "mat-wood-oak", "mat-paint-sage", "mat-tile-terracotta", "mat-stucco-warm", "#4D7656"),
+    ("BRUTALIST_CONCRETE", "Soft Brutalist", "Slate and dark stone with restrained warm accents.", "mat-tile-slate", "mat-paint-sand", "mat-marble-nero", "mat-paint-white", "mat-tile-slate", "mat-stucco-warm", "#656565"),
+    ("FRENCH_COUNTRY", "French Country", "Warm ivory, soft stone and understated natural wood.", "mat-marble-carrara", "mat-paint-ivory", "mat-wood-oak", "mat-paint-sage", "mat-marble-carrara", "mat-stucco-warm", "#B5A18A"),
+    ("PARISIAN_APARTMENT", "Parisian Apartment", "Bright gallery walls, elegant marble and dark timber notes.", "mat-marble-carrara", "mat-paint-white", "mat-wood-walnut", "mat-paint-ivory", "mat-marble-nero", "mat-stucco-warm", "#635044"),
+    ("MAXIMALIST_JEWEL", "Maximalist Jewel Tones", "Expressive sage, deep walnut and richly contrasted stone.", "mat-marble-nero", "mat-paint-sage", "mat-wood-walnut", "mat-paint-sand", "mat-tile-terracotta", "mat-stucco-warm", "#42665A"),
+    ("NEOCLASSICAL", "Neo-Classical", "Formal pale marble, crisp walls and refined walnut accents.", "mat-marble-carrara", "mat-paint-white", "mat-wood-walnut", "mat-paint-ivory", "mat-marble-carrara", "mat-stucco-warm", "#A88A68"),
+    ("CONTEMPORARY_VILLA", "Contemporary Villa", "Large-format stone, warm neutral walls and modern timber.", "mat-marble-carrara", "mat-paint-sand", "mat-wood-oak", "mat-paint-ivory", "mat-marble-nero", "mat-stucco-warm", "#9A7656"),
+    ("GLASS_STEEL_MODERN", "Glass & Steel Modern", "Cool stone, crisp whites and a precise modern palette.", "mat-marble-nero", "mat-paint-white", "mat-wood-walnut", "mat-paint-white", "mat-tile-slate", "mat-stucco-warm", "#70808B"),
+    ("SCANDI_WARM", "Warm Scandinavian", "Light oak, soft ivory and a calm, bright atmosphere.", "mat-wood-oak", "mat-paint-white", "mat-wood-oak", "mat-paint-ivory", "mat-marble-carrara", "mat-stucco-warm", "#D4C4AF"),
+    ("CONTEMPORARY_PAKISTANI_2", "Pakistani Contemporary Courtyard", "Warm local stone, timber and shaded-courtyard colors.", "mat-tile-terracotta", "mat-paint-ivory", "mat-wood-walnut", "mat-paint-sage", "mat-marble-carrara", "mat-stucco-warm", "#9E684A"),
+]
+
+for _key, _label, _description, _lounge_floor, _lounge_wall, _bed_floor, _bed_wall, _kitchen_floor, _exterior, _furniture in _STYLE_PRESETS:
+    STYLE_THEMES[_key] = {
+        "id": _key,
+        "name": _label,
+        "label": _label,
+        "description": _description,
+        "lounge_floor": _lounge_floor,
+        "lounge_wall": _lounge_wall,
+        "bedroom_floor": _bed_floor,
+        "bedroom_wall": _bed_wall,
+        "kitchen_floor": _kitchen_floor,
+        "bath_floor": "mat-tile-slate",
+        "furniture_hex": _furniture,
+        "exterior_wall": _exterior,
+    }
+
 
 VERIFIED_PROFESSIONALS_MARKETPLACE: List[Dict[str, Any]] = [
     {
@@ -170,6 +217,9 @@ def apply_style_theme_to_project(
     updated_spaces = 0
 
     for b in project.buildings.all():
+        if theme.get("exterior_wall"):
+            b.exterior_wall_material = theme["exterior_wall"]
+            b.save(update_fields=["exterior_wall_material"])
         for lvl in b.levels.all():
             for sp in lvl.spaces.all():
                 if sp.room_type in (Space.RoomType.LOUNGE, Space.RoomType.DINING, Space.RoomType.CORRIDOR):

@@ -8,6 +8,7 @@ from core.models import (
     Element,
     Level,
     Material,
+    MoodBoardItem,
     ModelVersion,
     PlacedObject,
     Project,
@@ -153,9 +154,26 @@ class SiteSerializer(serializers.ModelSerializer):
 
 
 class SurveyAssetSerializer(serializers.ModelSerializer):
+    download_url = serializers.SerializerMethodField()
+
+    def get_download_url(self, obj):
+        return f"/api/v1/projects/{obj.project_id}/plans/{obj.id}/download/"
+
     class Meta:
         model = SurveyAsset
         fields = "__all__"
+
+
+class MoodBoardItemSerializer(serializers.ModelSerializer):
+    download_url = serializers.SerializerMethodField()
+
+    def get_download_url(self, obj):
+        return f"/api/v1/projects/{obj.project_id}/moodboard/{obj.id}/download/" if obj.image else ""
+
+    class Meta:
+        model = MoodBoardItem
+        fields = "__all__"
+        read_only_fields = ["project", "created_at", "updated_at", "download_url"]
 
 
 class ProjectMemberSerializer(serializers.ModelSerializer):
@@ -272,6 +290,7 @@ class ProjectDetailSerializer(serializers.ModelSerializer):
     governance_status_display = serializers.CharField(source="get_governance_status_display", read_only=True)
     site = SiteSerializer(read_only=True)
     source_files = SurveyAssetSerializer(many=True, read_only=True)
+    moodboard_items = MoodBoardItemSerializer(many=True, read_only=True)
     buildings = BuildingSerializer(many=True, read_only=True)
     township_plan = TownshipPlanSerializer(read_only=True)
     validation_results = ValidationResultSerializer(many=True, read_only=True)
@@ -301,6 +320,7 @@ class ProjectDetailSerializer(serializers.ModelSerializer):
             "assumptions_and_warnings",
             "site",
             "source_files",
+            "moodboard_items",
             "buildings",
             "township_plan",
             "validation_results",

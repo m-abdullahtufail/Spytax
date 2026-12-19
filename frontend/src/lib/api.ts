@@ -134,11 +134,14 @@ export interface SiteItem {
 export interface SurveyAssetItem {
   id: string;
   file_name: string;
+  file: string;
+  download_url: string;
   file_format: string;
   assigned_level_number: number;
   scale_px_per_unit: number;
   rotation_deg: number;
   processing_status: string;
+  analysis_data: PlanAnalysisData;
   uncertain_detections: Array<{
     id: string;
     element: string;
@@ -147,6 +150,43 @@ export interface SurveyAssetItem {
     note: string;
   }>;
   uploaded_at: string;
+}
+
+export interface PlanRoomCandidate {
+  id: string;
+  name: string;
+  room_type: SpaceItem["room_type"];
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  confidence: number;
+  selected: boolean;
+  target_space_id: string;
+}
+
+export interface PlanAnalysisData {
+  image_width_px?: number;
+  image_height_px?: number;
+  units?: string;
+  scale_px_per_unit?: number;
+  model?: string;
+  rooms?: PlanRoomCandidate[];
+  warnings?: string[];
+  reviewed?: boolean;
+}
+
+export interface MoodBoardItem {
+  id: string;
+  item_type: "IMAGE" | "NOTE" | "LINK";
+  title: string;
+  notes: string;
+  source_url: string;
+  image: string;
+  download_url: string;
+  selected_for_ai: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface ModelVersionItem {
@@ -450,12 +490,15 @@ export interface StyleThemeItem {
   id: string;
   label: string;
   description: string;
-  floor_material: string;
-  bedroom_floor: string;
-  wall_material: string;
-  accent_wall: string;
-  kitchen_floor: string;
-  exterior_wall: string;
+  name?: string;
+  lounge_floor?: string;
+  lounge_wall?: string;
+  bedroom_floor?: string;
+  bedroom_wall?: string;
+  kitchen_floor?: string;
+  bath_floor?: string;
+  exterior_wall?: string;
+  furniture_hex?: string;
 }
 
 export interface MarketplaceProfessionalItem {
@@ -497,6 +540,7 @@ export interface ProjectDetail {
   assumptions_and_warnings: string[];
   site: SiteItem;
   source_files: SurveyAssetItem[];
+  moodboard_items: MoodBoardItem[];
   buildings: BuildingItem[];
   township_plan?: TownshipPlanItem;
   township_schedule?: TownshipSchedule;
@@ -564,8 +608,9 @@ export async function apiRequest<T>(
   role: string = "ARCHITECT",
   userName: string = "Ar. Zara Khan"
 ): Promise<T> {
+  const isMultipart = typeof FormData !== "undefined" && options.body instanceof FormData;
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
+    ...(!isMultipart ? { "Content-Type": "application/json" } : {}),
     "X-BuildSpace-Role": role,
     "X-BuildSpace-User": userName,
     ...(options.headers as Record<string, string>),
@@ -581,4 +626,29 @@ export async function apiRequest<T>(
     throw new Error(data.error || `API Error (${res.status})`);
   }
   return data as T;
+}
+
+export async function apiDownload(
+  endpoint: string,
+  role: string = "ARCHITECT",
+  userName: string = "Ar. Zara Khan"
+): Promise<{ blob: Blob; filename: string }> {
+  const res = await fetch(`${API_BASE}${endpoint}`, {
+    headers: { "X-BuildSpace-Role": role, "X-BuildSpace-User": userName },
+  });
+  if (!res.ok) {
+    let message = `Download failed (${res.status}).`;
+    try {
+      const data = await res.json();
+      message = data.error || message;
+    } catch {
+      // Keep the HTTP message when the server did not return JSON.
+    }
+    throw new Error(message);
+  }
+  const disposition = res.headers.get("content-disposition") || "";
+  const encodedFilename = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  const quotedFilename = disposition.match(/filename="?([^";]+)"?/i)?.[1];
+  const filename = encodedFilename ? decodeURIComponent(encodedFilename) : quotedFilename || "buildspace-download";
+  return { blob: await res.blob(), filename };
 }

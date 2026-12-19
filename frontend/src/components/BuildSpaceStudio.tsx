@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import {
   AIActionItem,
+  apiDownload,
   apiRequest,
   AssetItem,
   CostEstimation,
@@ -16,6 +17,9 @@ import {
 import { FloorPlan2D } from "@/components/FloorPlan2D";
 import { Scene3DCanvas } from "@/components/Scene3DCanvas";
 import { TownshipPlannerWorkspace } from "@/components/TownshipPlannerWorkspace";
+import { RoomPhotoRedesign } from "@/components/RoomPhotoRedesign";
+import { ProjectMoodboard } from "@/components/ProjectMoodboard";
+import { PlanGeometryReview } from "@/components/PlanGeometryReview";
 import {
   LoadingArchitecture,
   AssetPreviewRender,
@@ -58,6 +62,7 @@ import {
   HelpCircle,
   History,
   Home,
+  ImagePlus,
   Lamp,
   Layers,
   LayoutDashboard,
@@ -114,6 +119,7 @@ export type NavModuleKey =
   | "VERSIONS"
   | "REVIEWS"
   | "COLLABORATION"
+  | "MOODBOARD"
   | "REPORTS_EXPORTS"
   | "SETTINGS"
   | "HELP";
@@ -137,6 +143,9 @@ export function BuildSpaceStudio() {
   const [toast, setToast] = useState<{ type: "success" | "error" | "warning"; text: string } | null>(null);
   const [selectedCostTier, setSelectedCostTier] = useState<"ECONOMY" | "STANDARD" | "LUXURY">("STANDARD");
   const [showStructuralMep, setShowStructuralMep] = useState<boolean>(false);
+  const [planFile, setPlanFile] = useState<File | null>(null);
+  const [planScale, setPlanScale] = useState("16");
+  const [planLevel, setPlanLevel] = useState("0");
 
   // Active User Role & Presentation Mode (Section 3, FR-081)
   const [activeRole, setActiveRole] = useState<string>("ARCHITECT");
@@ -190,6 +199,7 @@ export function BuildSpaceStudio() {
   const [cameraPerspective, setCameraPerspective] = useState<"PERSPECTIVE" | "ORTHO" | "FRONT" | "ISO">("PERSPECTIVE");
   const [measureOverlayActive, setMeasureOverlayActive] = useState<boolean>(false);
   const [dayNightMode, setDayNightMode] = useState<"DAY" | "NIGHT">("DAY");
+  const [walkthroughActive, setWalkthroughActive] = useState(false);
   const [gizmoTransformMode, setGizmoTransformMode] = useState<"translate" | "rotate" | "scale">("translate");
 
   // Selection State (FR-060)
@@ -364,6 +374,7 @@ export function BuildSpaceStudio() {
             prompt: text,
             selected_space_id: selectedSpaceId,
             selected_object_id: selectedObjectId,
+            reference_item_ids: project.moodboard_items.filter((item) => item.selected_for_ai).map((item) => item.id),
             auto_execute_low_impact: autoExecuteLowImpact,
           }),
         },
@@ -559,27 +570,22 @@ export function BuildSpaceStudio() {
     }
   };
 
-  const handleExportCADOr3D = async (fmt: "ifc" | "dxf" | "obj" | "gltf") => {
+  const handleExportCADOr3D = async (fmt: "pdf" | "ifc" | "dxf" | "obj" | "gltf") => {
     if (!project) return;
     try {
       setBusyMessage(`Generating ${fmt.toUpperCase()} export from authoritative model...`);
-      const res = await apiRequest<{
-        format: string;
-        filename: string;
-        mime_type: string;
-        content: string | Record<string, unknown>;
-      }>(`/projects/${project.id}/export/?export_format=${fmt}`);
-
-      const raw =
-        typeof res.content === "string" ? res.content : JSON.stringify(res.content, null, 2);
-      const blob = new Blob([raw], { type: res.mime_type || "text/plain" });
-      const url = URL.createObjectURL(blob);
+      const res = await apiDownload(
+        `/projects/${project.id}/export/?export_format=${fmt}`,
+        activeRole,
+        currentRoleObj.user
+      );
+      const url = URL.createObjectURL(res.blob);
       const a = document.createElement("a");
       a.href = url;
       a.download = res.filename;
       a.click();
-      URL.revokeObjectURL(url);
-      showNotice("success", `Downloaded ${res.filename} (${res.format}) — FR-085, Section 14.`);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showNotice("success", `Downloaded ${res.filename} — conceptual output; verify compatibility before production use.`);
     } catch (err: unknown) {
       showNotice("error", err instanceof Error ? err.message : "Export failed.");
     } finally {
@@ -958,6 +964,7 @@ export function BuildSpaceStudio() {
 
   const handleSelectNavModule = (mod: NavModuleKey) => {
     setActiveNavModule(mod);
+    if (mod !== "WALKTHROUGH") setWalkthroughActive(false);
     if (mod === "TOWNSHIP") {
       if (!isTownship && townshipProj) {
         loadWorkspace(townshipProj.id);
@@ -970,6 +977,7 @@ export function BuildSpaceStudio() {
 
     switch (mod) {
       case "DESIGNER_3D":
+        setWalkthroughActive(false);
         setViewMode("3D");
         setPresentationMode(false);
         break;
@@ -978,9 +986,11 @@ export function BuildSpaceStudio() {
         setPresentationMode(false);
         break;
       case "WALKTHROUGH":
+        setWalkthroughActive(true);
+        setWorkspaceMode("3D");
         setViewMode("3D");
         setPresentationMode(false);
-        showNotice("success", "Walkthrough Mode Ready: Click 'Walkthrough (WASD)' in the 3D viewport camera bar to explore inside rooms.");
+        showNotice("success", "Walkthrough active — use WASD or arrow keys to explore, and drag to look around.");
         break;
       case "AI_ASSISTANT":
         setViewMode("SPLIT");
@@ -990,7 +1000,7 @@ export function BuildSpaceStudio() {
       case "INTERIOR_DESIGN":
         setViewMode("3D");
         setPresentationMode(false);
-        setActiveRightTab("properties");
+        setActiveRightTab("ai");
         setFurnitureDrawerOpen(true);
         break;
       case "EXTERIOR_DESIGN":
@@ -1039,6 +1049,10 @@ export function BuildSpaceStudio() {
       case "COLLABORATION":
         setPresentationMode(false);
         setActiveRightTab("share");
+        break;
+      case "MOODBOARD":
+        setPresentationMode(false);
+        setActiveRightTab("ai");
         break;
       case "REPORTS_EXPORTS":
         setPresentationMode(false);
@@ -1097,6 +1111,7 @@ export function BuildSpaceStudio() {
         { id: "VERSIONS", label: "Versions", icon: <History className="h-3.5 w-3.5" />, badge: `v${project.versions[0]?.version_number || 1}` },
         { id: "REVIEWS", label: "Reviews", icon: <ShieldCheck className="h-3.5 w-3.5" /> },
         { id: "COLLABORATION", label: "Collaboration", icon: <MessageSquare className="h-3.5 w-3.5" />, badge: String(project.comments.length) },
+        { id: "MOODBOARD", label: "Mood Board", icon: <ImagePlus className="h-3.5 w-3.5" />, badge: String(project.moodboard_items.length) },
         { id: "REPORTS_EXPORTS", label: "Reports & Exports", icon: <Calculator className="h-3.5 w-3.5" /> },
       ],
     },
@@ -1356,6 +1371,7 @@ export function BuildSpaceStudio() {
                 if (tool.id === "WALKTHROUGH") {
                   setWorkspaceMode("3D");
                   setViewMode("3D");
+                  setWalkthroughActive(true);
                   showNotice("success", "Walkthrough (WASD) mode active! Use W, A, S, D to explore rooms.");
                 }
                 if (tool.id === "MEASURE") {
@@ -1868,6 +1884,8 @@ export function BuildSpaceStudio() {
                         )
                       }
                       units={project.units}
+                      forceWalkthrough={walkthroughActive}
+                      onWalkthroughModeChange={setWalkthroughActive}
                       roofStyle={building?.roof_style}
                       comments={project.comments}
                     />
@@ -2709,6 +2727,18 @@ export function BuildSpaceStudio() {
 
               {/* TAB 3: CONTROLLED AI DESIGN ASSISTANT (FR-070..FR-079, Section 10) */}
               <TabsContent value="ai" className="flex-1 overflow-y-auto p-3 space-y-3 mt-0">
+                {activeNavModule === "MOODBOARD" && (
+                  <ProjectMoodboard
+                    projectId={project.id}
+                    items={project.moodboard_items}
+                    role={activeRole}
+                    userName={currentRoleObj.user}
+                    onProjectUpdated={setProject}
+                  />
+                )}
+                {activeNavModule === "INTERIOR_DESIGN" && (
+                  <RoomPhotoRedesign projectId={project.id} themes={project.style_themes || []} onProjectUpdated={setProject} />
+                )}
                 <Card className="border-amber-500/30 bg-slate-950/90">
                   <CardHeader className="pb-2">
                     <div className="flex items-center justify-between">
@@ -2761,6 +2791,7 @@ export function BuildSpaceStudio() {
                       placeholder="e.g., 'Apply walnut wood floor to the Grand Family Lounge' or 'Expand the Chef Kitchen dimensions'"
                       className="w-full rounded-md border border-slate-700 bg-slate-900 p-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
                     />
+                    <p className="text-[9px] leading-relaxed text-slate-500">When configured, submitting sends your prompt, project summary, and selected reference titles and notes to the OpenAI model. Stored image files are not included in AI requests.</p>
                     <div className="flex items-center justify-between text-[11px] text-slate-400">
                       <label className="flex items-center gap-1.5 cursor-pointer">
                         <input
@@ -3191,6 +3222,14 @@ export function BuildSpaceStudio() {
                       <Button
                         size="sm"
                         variant="outline"
+                        onClick={() => handleExportCADOr3D("pdf")}
+                        className="text-xs justify-start border-[#283449] bg-[#111827] hover:bg-[#202B3D] text-slate-200"
+                      >
+                        <Download className="h-3.5 w-3.5 mr-1.5 text-sky-400" /> Plan PDF
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
                         onClick={() => handleExportCADOr3D("dxf")}
                         className="text-xs justify-start border-[#283449] bg-[#111827] hover:bg-[#202B3D] text-slate-200"
                       >
@@ -3606,6 +3645,8 @@ export function BuildSpaceStudio() {
                           Format: {sf.file_format} • Scale: {sf.scale_px_per_unit} px/{project.units} • Status:{" "}
                           <span className="text-emerald-400">{sf.processing_status}</span>
                         </div>
+                        {sf.file && <a className="text-[10px] text-sky-300 underline" href={`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1"}/projects/${project.id}/plans/${sf.id}/download/`} download={sf.file_name}>Download original plan</a>}
+                        {sf.file && <PlanGeometryReview project={project} asset={sf} role={activeRole} userName={currentRoleObj.user} onProjectUpdated={setProject} />}
                         {sf.uncertain_detections.map((d) => (
                           <div key={d.id} className="rounded bg-amber-950/40 p-1.5 text-[10px] text-amber-200">
                             <strong>Detection Flag ({Math.round(d.confidence * 100)}%):</strong> {d.element} —{" "}
@@ -3614,35 +3655,53 @@ export function BuildSpaceStudio() {
                         ))}
                       </div>
                     ))}
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="w-full"
-                      onClick={async () => {
+                    <div className="space-y-2 rounded border border-slate-800 bg-slate-950 p-2">
+                      <label className="block text-[10px] text-slate-300">Plan image (PNG, JPEG, WebP; max 10 MB)
+                        <input className="mt-1 block w-full text-[10px] text-slate-400 file:mr-2 file:rounded file:border-0 file:bg-slate-800 file:px-2 file:py-1 file:text-slate-100" type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => setPlanFile(event.target.files?.[0] || null)} />
+                      </label>
+                      <label className="block text-[10px] text-slate-300">Floor
+                        <select className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100" value={planLevel} onChange={(event) => setPlanLevel(event.target.value)}>
+                          {project.buildings.flatMap((building) => building.levels).map((level) => <option key={level.id} value={level.level_number}>{level.name}</option>)}
+                        </select>
+                      </label>
+                      <label className="block text-[10px] text-slate-300">Scale (image pixels per {project.units})
+                        <Input className="mt-1" type="number" min="0.0001" step="any" value={planScale} onChange={(event) => setPlanScale(event.target.value)} />
+                      </label>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="w-full"
+                        disabled={!planFile || !planScale || Number(planScale) <= 0 || Boolean(busyMessage)}
+                        onClick={async () => {
                         try {
+                          if (!planFile) return;
+                          setBusyMessage("Uploading plan image and saving scale assumptions...");
+                          const body = new FormData();
+                          body.append("file", planFile);
+                          body.append("assigned_level_number", planLevel);
+                          body.append("scale_px_per_unit", planScale);
                           const updated = await apiRequest<ProjectDetail>(
                             `/projects/${project.id}/plans/`,
                             {
                               method: "POST",
-                              body: JSON.stringify({
-                                file_name: "Revised_FirstFloor_CAD_Overlay.pdf",
-                                file_format: "PDF",
-                                assigned_level_number: 1,
-                                scale_px_per_unit: 16.0,
-                              }),
+                              body,
                             },
                             activeRole,
                             currentRoleObj.user
                           );
                           setProject(updated);
-                          showNotice("success", "Calibrated and attached plan source file (FR-022).");
+                          setPlanFile(null);
+                          showNotice("success", "Plan image stored. Scale is recorded as an assumption; review geometry and model links before relying on it.");
                         } catch (err: unknown) {
                           showNotice("error", err instanceof Error ? err.message : "Upload failed.");
+                        } finally {
+                          setBusyMessage(null);
                         }
                       }}
                     >
-                      <Upload className="h-3.5 w-3.5" /> Calibrate & Attach Reference Plan
+                        <Upload className="h-3.5 w-3.5" /> Upload & Save Scale Assumption
                     </Button>
+                    </div>
                   </CardContent>
                 </Card>
 

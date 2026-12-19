@@ -4,8 +4,14 @@ Generates tested exchange artifacts directly from the authoritative structured P
 Includes model version, conceptual/unverified status, and source metadata (FR-086).
 """
 import json
+import base64
+import math
+import struct
+from io import BytesIO
 from typing import Any, Dict, List
-from core.models import Project
+from core.models import Material, Project
+from reportlab.lib.pagesizes import landscape, letter
+from reportlab.pdfgen import canvas
 
 
 def export_project_dxf(project: Project) -> str:
@@ -169,60 +175,108 @@ def export_project_obj(project: Project) -> str:
 
 def export_project_gltf_scene(project: Project) -> Dict[str, Any]:
     """
-    Generate a structured glTF 2.0 scene hierarchy JSON with authoritative extras metadata (FR-085, Section 14).
-    Preserves stable IDs, room/parcel dimensions, and governance disclaimers.
+    Generate a self-contained glTF scene with visible room shells, object boxes, and township massing.
+    Room shells have a floor and four walls; openings and detailed furniture meshes remain conceptual.
     """
     nodes: List[Dict[str, Any]] = []
 
+    face_vertices = [
+        (((-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5)), (0, 0, 1)),
+        (((0.5, -0.5, -0.5), (-0.5, -0.5, -0.5), (-0.5, 0.5, -0.5), (0.5, 0.5, -0.5)), (0, 0, -1)),
+        (((0.5, -0.5, 0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (0.5, 0.5, 0.5)), (1, 0, 0)),
+        (((-0.5, -0.5, -0.5), (-0.5, -0.5, 0.5), (-0.5, 0.5, 0.5), (-0.5, 0.5, -0.5)), (-1, 0, 0)),
+        (((-0.5, 0.5, 0.5), (0.5, 0.5, 0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5)), (0, 1, 0)),
+        (((-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, -0.5, 0.5), (-0.5, -0.5, 0.5)), (0, -1, 0)),
+    ]
+    positions, normals, indices = [], [], []
+    for face_number, (vertices, normal) in enumerate(face_vertices):
+        positions.extend(value for vertex in vertices for value in vertex)
+        normals.extend(value for _ in vertices for value in normal)
+        base = face_number * 4
+        indices.extend((base, base + 1, base + 2, base, base + 2, base + 3))
+
+    position_bytes = struct.pack(f"<{len(positions)}f", *positions)
+    normal_bytes = struct.pack(f"<{len(normals)}f", *normals)
+    index_bytes = struct.pack(f"<{len(indices)}H", *indices)
+    binary = position_bytes + normal_bytes + index_bytes
+    buffer_views = [
+        {"buffer": 0, "byteOffset": 0, "byteLength": len(position_bytes), "target": 34962},
+        {"buffer": 0, "byteOffset": len(position_bytes), "byteLength": len(normal_bytes), "target": 34962},
+        {"buffer": 0, "byteOffset": len(position_bytes) + len(normal_bytes), "byteLength": len(index_bytes), "target": 34963},
+    ]
+    accessors = [
+        {"bufferView": 0, "componentType": 5126, "count": 24, "type": "VEC3", "min": [-0.5, -0.5, -0.5], "max": [0.5, 0.5, 0.5]},
+        {"bufferView": 1, "componentType": 5126, "count": 24, "type": "VEC3"},
+        {"bufferView": 2, "componentType": 5123, "count": 36, "type": "SCALAR", "min": [0], "max": [23]},
+    ]
+    materials, meshes, mesh_for_color = [], [], {}
+
+    def mesh_for(hex_color: str) -> int:
+        color = hex_color if isinstance(hex_color, str) and len(hex_color) == 7 and hex_color.startswith("#") else "#D6D3D1"
+        if color not in mesh_for_color:
+            try:
+                rgb = [int(color[offset:offset + 2], 16) / 255.0 for offset in (1, 3, 5)]
+            except ValueError:
+                rgb = [0.84, 0.83, 0.82]
+            material_index = len(materials)
+            materials.append({"name": f"BuildSpace {color}", "pbrMetallicRoughness": {"baseColorFactor": [*rgb, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.82}})
+            mesh_for_color[color] = len(meshes)
+            meshes.append({"name": f"Box mesh {color}", "primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2, "material": material_index, "mode": 4}]})
+        return mesh_for_color[color]
+
+    def add_box(name: str, translation: List[float], scale: List[float], color: str, extras: Dict[str, Any], rotation_y: float = 0.0):
+        if not all(math.isfinite(float(value)) and float(value) > 0 for value in scale):
+            return
+        radians = math.radians(rotation_y)
+        node = {
+            "name": name,
+            "mesh": mesh_for(color),
+            "translation": [round(float(value), 4) for value in translation],
+            "scale": [round(float(value), 4) for value in scale],
+            "extras": extras,
+        }
+        if rotation_y:
+            node["rotation"] = [0.0, round(math.sin(radians / 2.0), 6), 0.0, round(math.cos(radians / 2.0), 6)]
+        nodes.append(node)
+
     if project.project_type == Project.ProjectType.TOWNSHIP and hasattr(project, "township_plan"):
-        tp = project.township_plan
-        for p in tp.parcels.filter(alternative_key=tp.active_alternative):
-            nodes.append({
-                "name": f"{p.code} — {p.name}",
-                "translation": [round(p.x + p.width / 2.0, 2), round(p.height_3d / 2.0, 2), round(p.z + p.depth / 2.0, 2)],
-                "scale": [p.width, max(0.5, p.height_3d), p.depth],
-                "extras": {
-                    "stable_id": str(p.id),
-                    "land_use": p.land_use,
-                    "block": p.block_name,
-                    "area_sqft": p.calculated_area_sqft,
-                    "color_hex": p.color_hex,
-                },
-            })
+        township = project.township_plan
+        for parcel in township.parcels.filter(alternative_key=township.active_alternative):
+            height = max(0.5, parcel.height_3d)
+            add_box(
+                f"{parcel.code} — {parcel.name}",
+                [parcel.x + parcel.width / 2.0, height / 2.0, parcel.z + parcel.depth / 2.0],
+                [parcel.width, height, parcel.depth], parcel.color_hex,
+                {"stable_id": str(parcel.id), "land_use": parcel.land_use, "block": parcel.block_name, "area_sqft": parcel.calculated_area_sqft, "color_hex": parcel.color_hex},
+            )
     else:
-        for b in project.buildings.all():
-            for lvl in b.levels.all():
-                for sp in lvl.spaces.all():
-                    nodes.append({
-                        "name": f"Room: {sp.name} ({sp.code})",
-                        "translation": [round(sp.x + sp.width / 2.0, 2), lvl.elevation, round(sp.z + sp.depth / 2.0, 2)],
-                        "scale": [sp.width, sp.height, sp.depth],
-                        "extras": {
-                            "stable_id": str(sp.id),
-                            "level_number": lvl.level_number,
-                            "room_type": sp.room_type,
-                            "calculated_area_sqft": sp.calculated_area,
-                            "floor_material_id": sp.floor_material_id,
-                            "wall_material_id": sp.wall_material_id,
-                        },
-                    })
-                for obj in lvl.placed_objects.all():
-                    nodes.append({
-                        "name": f"Asset: {obj.name}",
-                        "translation": [obj.x, lvl.elevation + obj.y, obj.z],
-                        "scale": [obj.width * obj.scale_x, obj.height * obj.scale_y, obj.depth * obj.scale_z],
-                        "extras": {
-                            "stable_id": str(obj.id),
-                            "asset_id": obj.asset_id,
-                            "rotation_y_deg": obj.rotation_y,
-                            "color_hex": obj.color_hex,
-                        },
-                    })
+        material_colors = {material.id: material.color_hex for material in Material.objects.all()}
+        for building in project.buildings.all():
+            for level in building.levels.prefetch_related("spaces", "placed_objects").all():
+                for space in level.spaces.all():
+                    wall_thickness = max(0.12, min(0.25, min(space.width, space.depth) * 0.025))
+                    wall_height = max(0.1, space.height)
+                    wall_color = material_colors.get(space.wall_material_id, "#E7E5E4")
+                    floor_color = material_colors.get(space.floor_material_id, "#B8A58E")
+                    room_extras = {"stable_id": str(space.id), "level_number": level.level_number, "room_type": space.room_type, "calculated_area": space.calculated_area, "units": project.units}
+                    center_x, center_z = space.x + space.width / 2.0, space.z + space.depth / 2.0
+                    add_box(f"{space.name} floor", [center_x, level.elevation + 0.05, center_z], [space.width, 0.1, space.depth], floor_color, {**room_extras, "element_type": "FLOOR"})
+                    add_box(f"{space.name} north wall", [center_x, level.elevation + wall_height / 2.0, space.z + space.depth - wall_thickness / 2.0], [space.width, wall_height, wall_thickness], wall_color, {**room_extras, "element_type": "WALL"})
+                    add_box(f"{space.name} south wall", [center_x, level.elevation + wall_height / 2.0, space.z + wall_thickness / 2.0], [space.width, wall_height, wall_thickness], wall_color, {**room_extras, "element_type": "WALL"})
+                    add_box(f"{space.name} east wall", [space.x + space.width - wall_thickness / 2.0, level.elevation + wall_height / 2.0, center_z], [wall_thickness, wall_height, space.depth], wall_color, {**room_extras, "element_type": "WALL"})
+                    add_box(f"{space.name} west wall", [space.x + wall_thickness / 2.0, level.elevation + wall_height / 2.0, center_z], [wall_thickness, wall_height, space.depth], wall_color, {**room_extras, "element_type": "WALL"})
+                for obj in level.placed_objects.all():
+                    dimensions = [obj.width * obj.scale_x, obj.height * obj.scale_y, obj.depth * obj.scale_z]
+                    center_y = level.elevation + obj.y + dimensions[1] / 2.0
+                    add_box(
+                        f"Asset: {obj.name}", [obj.x, center_y, obj.z], dimensions, obj.color_hex,
+                        {"stable_id": str(obj.id), "asset_id": obj.asset_id, "rotation_y_deg": obj.rotation_y, "geometry": "box placeholder"}, obj.rotation_y,
+                    )
 
     return {
         "asset": {
             "version": "2.0",
-            "generator": "AI BuildSpace v2.0 Deterministic glTF Scene Exporter",
+            "generator": "AI BuildSpace Deterministic glTF 2.0 Geometry Exporter",
             "copyright": "Conceptual Architectural Output — Requires Qualified Professional Verification",
         },
         "scene": 0,
@@ -239,6 +293,11 @@ def export_project_gltf_scene(project: Project) -> Dict[str, Any]:
             }
         ],
         "nodes": nodes,
+        "meshes": meshes,
+        "materials": materials,
+        "accessors": accessors,
+        "bufferViews": buffer_views,
+        "buffers": [{"byteLength": len(binary), "uri": "data:application/octet-stream;base64," + base64.b64encode(binary).decode("ascii")}],
     }
 
 
@@ -360,3 +419,102 @@ def export_project_ifc(project: Project) -> str:
 
     step_lines.extend(["ENDSEC;", "END-ISO-10303-21;"])
     return "\n".join(step_lines)
+
+
+def export_project_pdf(project: Project) -> bytes:
+    """Render conceptual 2D plan sheets from the saved, structured building model."""
+    output = BytesIO()
+    page_width, page_height = landscape(letter)
+    pdf = canvas.Canvas(output, pagesize=(page_width, page_height), pageCompression=1)
+    pdf.setTitle(f"{project.name} — Conceptual Plan")
+
+    sheet_levels = []
+    for building in project.buildings.all():
+        for level in building.levels.prefetch_related("spaces").all():
+            sheet_levels.append((f"{building.name} · {level.name}", list(level.spaces.all()), False))
+
+    if not sheet_levels and project.project_type == Project.ProjectType.TOWNSHIP and hasattr(project, "township_plan"):
+        township = project.township_plan
+        parcels = list(township.parcels.filter(alternative_key=township.active_alternative))
+        if parcels:
+            sheet_levels.append((f"Township — {township.active_alternative}", parcels, True))
+
+    if not sheet_levels:
+        pdf.setFont("Helvetica-Bold", 18)
+        pdf.drawString(48, page_height - 54, project.name)
+        pdf.setFont("Helvetica", 11)
+        pdf.drawString(48, page_height - 78, "No structured rooms or active township parcels are available for a plan sheet.")
+        pdf.showPage()
+
+    for title, plan_items, is_township in sheet_levels:
+        if is_township:
+            xs = [p.x for p in plan_items]
+            zs = [p.z for p in plan_items]
+            width = max((p.x + p.width for p in plan_items), default=1) - min(xs, default=0)
+            depth = max((p.z + p.depth for p in plan_items), default=1) - min(zs, default=0)
+            origin_x, origin_z = min(xs, default=0), min(zs, default=0)
+        else:
+            spaces = plan_items
+            xs = [space.x for space in spaces]
+            zs = [space.z for space in spaces]
+            width = max((space.x + space.width for space in spaces), default=1) - min(xs, default=0)
+            depth = max((space.z + space.depth for space in spaces), default=1) - min(zs, default=0)
+            site = getattr(project, "site", None)
+            width = max(width, site.width if site else 1)
+            depth = max(depth, site.length if site else 1)
+            origin_x, origin_z = 0.0, 0.0
+
+        width = max(width, 1.0)
+        depth = max(depth, 1.0)
+        margin_left, margin_bottom = 58.0, 58.0
+        available_width, available_height = page_width - 116.0, page_height - 140.0
+        scale = min(available_width / width, available_height / depth)
+        plan_width, plan_height = width * scale, depth * scale
+        plan_x = margin_left + max(0, (available_width - plan_width) / 2)
+        plan_y = margin_bottom + max(0, (available_height - plan_height) / 2)
+
+        pdf.setFont("Helvetica-Bold", 18)
+        pdf.drawString(48, page_height - 38, project.name[:90])
+        pdf.setFont("Helvetica-Bold", 11)
+        pdf.drawString(48, page_height - 58, f"{title} — Conceptual Plan")
+        pdf.setFont("Helvetica", 8)
+        pdf.drawRightString(page_width - 48, page_height - 42, f"Status: {project.get_governance_status_display()}")
+        pdf.drawRightString(page_width - 48, page_height - 54, f"Units: {project.units} · Scale: diagrammatic")
+
+        pdf.setLineWidth(1.2)
+        pdf.setStrokeColorRGB(0.12, 0.17, 0.23)
+        pdf.rect(plan_x, plan_y, plan_width, plan_height, stroke=1, fill=0)
+        pdf.setFont("Helvetica", 7)
+        pdf.drawString(plan_x, plan_y - 11, f"Plan extent: {width:.2f} × {depth:.2f} {project.units}")
+
+        for item in plan_items:
+            item_x, item_z = item.x - origin_x, item.z - origin_z
+            x = plan_x + item_x * scale
+            y = plan_y + (depth - item_z - item.depth) * scale
+            w, h = item.width * scale, item.depth * scale
+            if w <= 0 or h <= 0:
+                continue
+            pdf.setFillColorRGB(0.91, 0.94, 0.97)
+            pdf.setStrokeColorRGB(0.18, 0.27, 0.38)
+            pdf.setLineWidth(0.8)
+            pdf.rect(x, y, w, h, stroke=1, fill=1)
+            if w >= 34 and h >= 20:
+                font_size = max(5.5, min(8.0, w / 11))
+                pdf.setFillColorRGB(0.08, 0.12, 0.18)
+                pdf.setFont("Helvetica-Bold", font_size)
+                pdf.drawCentredString(x + w / 2, y + h / 2 + 3, item.name[:28])
+                pdf.setFont("Helvetica", max(5, font_size - 1))
+                if is_township:
+                    detail = f"{item.width:g} × {item.depth:g} {project.units}"
+                else:
+                    detail = f"{item.width:g} × {item.depth:g} {project.units} · {item.calculated_area:g} sq. {project.units}"
+                pdf.drawCentredString(x + w / 2, y + h / 2 - 7, detail[:48])
+
+        pdf.setFillColorRGB(0.25, 0.29, 0.34)
+        pdf.setFont("Helvetica", 7)
+        pdf.drawString(48, 24, "Conceptual output generated from the saved structured model. Verify dimensions, geometry, and code compliance with a qualified professional.")
+        pdf.drawRightString(page_width - 48, 24, f"{project.location_city[:50]} · {project.id}")
+        pdf.showPage()
+
+    pdf.save()
+    return output.getvalue()

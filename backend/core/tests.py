@@ -3,7 +3,15 @@ AI BuildSpace Backend Unit & Integration Tests (Section 16.1 & 16.2).
 Tests deterministic geometry calculations, RBAC enforcement, edit round-trip,
 AI tool gateway safety boundaries, and version history restore.
 """
+from io import BytesIO
+import json
+import os
+import tempfile
+from unittest.mock import MagicMock, patch
 from django.test import TestCase
+from django.test import override_settings
+from django.core.files.uploadedfile import SimpleUploadedFile
+from PIL import Image
 from rest_framework.test import APIClient
 from core.models import AIAction, Project, RoleChoices, Space
 from core.services.seeder import seed_flagship_demo_project
@@ -12,7 +20,25 @@ from core.services.seeder import seed_flagship_demo_project
 class BuildSpaceBackendTests(TestCase):
     def setUp(self):
         self.client = APIClient()
+        env = patch.dict(os.environ, {"OPENAI_API_KEY": "unit-test-key", "BUILDSPACE_AI_PROVIDER": "openai"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.provider_patcher = patch("core.services.ai_agent._request_openai_tool_calls", side_effect=self.fake_provider_plan)
+        self.provider_patcher.start()
+        self.addCleanup(self.provider_patcher.stop)
         self.project: Project = seed_flagship_demo_project(force_reset=True)
+
+    def fake_provider_plan(self, project, prompt, resolved_context, references):
+        lower = prompt.lower()
+        rooms = list(Space.objects.filter(level__building__project=project).select_related("level"))
+        target = next((room for room in rooms if room.name.lower() in lower), rooms[0])
+        if any(word in lower for word in ("expand", "resize", "dimensions")):
+            room = next((room for room in rooms if "kitchen" in room.name.lower()), target)
+            return [{"tool": "resize_room", "parameters": {"space_id": str(room.id), "new_width": room.width + 1, "new_depth": room.depth + 1}}]
+        if any(word in lower for word in ("walnut", "oak", "floor", "material", "finish")):
+            material_id = "mat-wood-walnut" if "walnut" in lower else "mat-wood-oak"
+            return [{"tool": "apply_material", "parameters": {"space_id": str(target.id), "surface": "floor", "material_id": material_id}}]
+        return [{"tool": "explain_design", "parameters": {"answer": "A balanced, practical layout with durable materials."}}]
 
     def test_section_22_demo_seeded_with_two_floors_and_rooms(self):
         """Verify Section 22 demo has 2 floors, bedrooms, lounge, kitchen, bathrooms, parking, and lawn."""
@@ -128,6 +154,35 @@ class BuildSpaceBackendTests(TestCase):
         self.assertEqual(res_malicious.status_code, 200)
         self.assertEqual(res_malicious.json()["latest_ai_action"]["status"], AIAction.ActionStatus.BLOCKED)
 
+    def test_ai_assistant_reports_missing_provider_configuration(self):
+        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
+            response = self.client.post(
+                f"/api/v1/projects/{self.project.id}/ai/propose/",
+                {"prompt": "Suggest a calm color palette"},
+                HTTP_X_BUILDSPACE_ROLE=RoleChoices.ARCHITECT,
+                format="json",
+            )
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["code"], "AI_PROVIDER_NOT_CONFIGURED")
+
+    def test_openai_responses_adapter_uses_strict_allowlisted_tools(self):
+        self.provider_patcher.stop()
+        from core.services.ai_agent import _request_openai_tool_calls
+        mocked_response = MagicMock()
+        mocked_response.__enter__.return_value.read.return_value = json.dumps({
+            "output": [{"type": "function_call", "name": "explain_design", "arguments": json.dumps({"answer": "A calm natural palette."})}]
+        }).encode("utf-8")
+        with patch("core.services.ai_agent.urllib.request.urlopen", return_value=mocked_response) as urlopen:
+            calls = _request_openai_tool_calls(self.project, "Explain the design", {"project_name": self.project.name}, [])
+
+        self.assertEqual(calls[0]["tool"], "explain_design")
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.openai.com/v1/responses")
+        payload = json.loads(request.data)
+        self.assertEqual(payload["model"], "gpt-6.2-sol")
+        self.assertTrue(all(tool["strict"] for tool in payload["tools"]))
+        self.provider_patcher.start()
+
     def test_version_save_and_compare(self):
         """FR-006: Save a new model version and compare diff against v1.0."""
         v1_id = str(self.project.versions.first().id)
@@ -178,16 +233,93 @@ class BuildSpaceBackendTests(TestCase):
         self.assertGreater(cost_data["grand_total_selected_pkr"], 10_000_000)
 
         # Verify IFC4 (OpenBIM), DXF, OBJ, and glTF 2.0 export endpoints
-        for fmt in ("ifc", "dxf", "obj", "gltf"):
+        for fmt in ("pdf", "ifc", "dxf", "obj", "gltf"):
             res_exp = self.client.get(f"/api/v1/projects/{self.project.id}/export/?export_format={fmt}")
             self.assertEqual(res_exp.status_code, 200)
-            self.assertEqual(res_exp.json()["format"], fmt.upper())
+            self.assertTrue(res_exp["Content-Disposition"].startswith("attachment; filename="))
+            self.assertGreater(len(res_exp.content), 20)
+            self.assertEqual(res_exp["X-BuildSpace-Export-Format"], fmt.upper())
+            if fmt == "gltf":
+                scene = json.loads(res_exp.content)
+                self.assertEqual(scene["asset"]["version"], "2.0")
+                self.assertGreater(len(scene["meshes"]), 0)
+                self.assertGreater(len(scene["nodes"]), len(self.project.buildings.first().levels.first().spaces.all()))
+                self.assertTrue(all("mesh" in node for node in scene["nodes"]))
+                self.assertTrue(scene["buffers"][0]["uri"].startswith("data:application/octet-stream;base64,"))
+            if fmt == "pdf":
+                self.assertEqual(res_exp["Content-Type"], "application/pdf")
+                self.assertTrue(res_exp.content.startswith(b"%PDF-"))
+
+        unsupported = self.client.get(f"/api/v1/projects/{self.project.id}/export/?export_format=dwg")
+        self.assertEqual(unsupported.status_code, 400)
 
         # Verify Structural & MEP Coordination payload
         res_detail = self.client.get(f"/api/v1/projects/{self.project.id}/")
         self.assertIn("structural_mep", res_detail.json())
         self.assertGreater(res_detail.json()["structural_mep"]["summary"]["column_count"], 5)
         self.assertGreater(res_detail.json()["structural_mep"]["summary"]["mep_node_count"], 5)
+
+    def test_plan_upload_persists_validated_image_and_scale_assumptions(self):
+        """Store a real supported raster file, reject spoofed image uploads, and permit download."""
+        endpoint = f"/api/v1/projects/{self.project.id}/plans/"
+        headers = {"HTTP_X_BUILDSPACE_ROLE": RoleChoices.ARCHITECT}
+        with tempfile.TemporaryDirectory() as media_root, override_settings(MEDIA_ROOT=media_root):
+            fake = SimpleUploadedFile("plan.png", b"not a PNG", content_type="image/png")
+            invalid = self.client.post(endpoint, {"file": fake, "scale_px_per_unit": "16"}, format="multipart", **headers)
+            self.assertEqual(invalid.status_code, 400)
+
+            png_buffer = BytesIO()
+            Image.new("RGB", (2, 2), color=(240, 240, 240)).save(png_buffer, format="PNG")
+            png = png_buffer.getvalue()
+            upload = SimpleUploadedFile("ground-floor.png", png, content_type="image/png")
+            response = self.client.post(
+                endpoint,
+                {"file": upload, "assigned_level_number": "0", "scale_px_per_unit": "16", "rotation_deg": "0"},
+                format="multipart",
+                **headers,
+            )
+            self.assertEqual(response.status_code, 200)
+            source = next(item for item in response.json()["source_files"] if item["file_name"] == "ground-floor.png")
+            self.assertTrue(source["file"])
+            self.assertEqual(source["file_format"], "PNG")
+            self.assertEqual(source["processing_status"], "AWAITING_GEOMETRY_REVIEW")
+            self.assertTrue(any("No geometry was inferred" in item["note"] for item in source["uncertain_detections"]))
+
+            download = self.client.get(source["download_url"])
+            self.assertEqual(download.status_code, 200)
+            self.assertEqual(download["Content-Type"], "image/png")
+            self.assertEqual(b"".join(download.streaming_content), png)
+
+    def test_moodboard_references_persist_and_attach_to_ai_proposal_context(self):
+        endpoint = f"/api/v1/projects/{self.project.id}/moodboard/"
+        create = self.client.post(
+            endpoint,
+            {"item_type": "NOTE", "title": "Warm oak palette", "notes": "Use quiet oak with a sage accent."},
+            HTTP_X_BUILDSPACE_ROLE=RoleChoices.ARCHITECT,
+            format="json",
+        )
+        self.assertEqual(create.status_code, 201)
+        item_id = create.json()["moodboard_items"][0]["id"]
+
+        selected = self.client.patch(
+            f"{endpoint}{item_id}/",
+            {"selected_for_ai": True},
+            HTTP_X_BUILDSPACE_ROLE=RoleChoices.ARCHITECT,
+            format="json",
+        )
+        self.assertEqual(selected.status_code, 200)
+        self.assertTrue(selected.json()["moodboard_items"][0]["selected_for_ai"])
+
+        proposal = self.client.post(
+            f"/api/v1/projects/{self.project.id}/ai/propose/",
+            {"prompt": "Apply walnut flooring to the Grand Family Lounge", "reference_item_ids": [item_id]},
+            HTTP_X_BUILDSPACE_ROLE=RoleChoices.ARCHITECT,
+            format="json",
+        )
+        self.assertEqual(proposal.status_code, 200)
+        references = proposal.json()["latest_ai_action"]["resolved_context"]["selected_moodboard_references"]
+        self.assertEqual(references[0]["title"], "Warm oak palette")
+        self.assertIn("sage accent", references[0]["notes"])
 
     def test_phase3_township_planner_and_alternatives(self):
         """Phase 3 (Section 5.3 & 6.10): Verify Township Master Planner seeding, land-use schedule, and alternative switching."""

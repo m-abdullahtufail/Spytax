@@ -32,6 +32,10 @@ This monorepo implements the complete **Master Software Requirements Specificati
 
 ## Quick Start
 
+### Optional: Enable AI room-photo redesign
+
+The Interior Design workspace can generate a room concept from a text brief or redesign an uploaded room photo with the OpenAI Images API. The AI Assistant can propose allowlisted model actions through the OpenAI Responses API. Set `OPENAI_API_KEY` in the backend environment to opt in; requests are sent only after a user submits a prompt. Choose models with `OPENAI_IMAGE_MODEL` (default: `gpt-image-2.6-flare`) and `OPENAI_LLM_MODEL` (default: `gpt-6.2-sol`). Keep the key server-side; do not add it to a `NEXT_PUBLIC_*` frontend variable. Provider requests may incur charges.
+
 ### Option A: Local Development (Immediate Run)
 
 1. **Start the Django Backend (`http://localhost:8000`)**:
@@ -73,7 +77,9 @@ docker compose up --build
 - `POST /api/v1/projects/<id>/ai/propose/` & `POST /api/v1/projects/<id>/ai/<action_id>/confirm/` — 10-Stage Controlled AI Orchestrator (`Section 10`).
 - `POST /api/v1/projects/<id>/versions/` — Create, compare diff, or non-destructively restore named model versions (`FR-006`).
 - `POST /api/v1/projects/<id>/cost/` — Recalculate BOQ & PKR cost ranges across `ECONOMY`, `STANDARD`, and `LUXURY` tiers.
-- `GET /api/v1/projects/<id>/export/?export_format=ifc|dxf|obj|gltf` — Tested OpenBIM, CAD, and 3D scene exports (`FR-085`).
+- `POST /api/v1/projects/<id>/plans/` — Store a PNG, JPEG, or WebP plan image (10 MB maximum) with a user-entered floor and scale assumption. The original image can be downloaded from the returned source record. This flow does not infer or convert geometry; uploaded geometry remains unreviewed until a real conversion workflow is configured.
+- `GET /api/v1/projects/<id>/export/?export_format=pdf|ifc|dxf|obj|gltf` — Download a conceptual plan PDF or generated IFC, DXF, OBJ, or glTF file directly (`FR-085`). These conceptual exports still require compatibility review in the target CAD/BIM application.
+- `GET|POST /api/v1/projects/<id>/moodboard/` and `PATCH|DELETE /api/v1/projects/<id>/moodboard/<item-id>/` — Save project images, notes, and links, select references for an AI proposal, or remove saved items.
 - `POST /api/v1/projects/<id>/style-theme/` & `POST /api/v1/projects/<id>/layout-alternative/` — 1-click AI interior/exterior style themes and conceptual layout alternatives (`FR-030`).
 - `POST /api/v1/projects/<id>/duplicate/` — Deep project duplication (`FR-004`).
 - `POST /api/v1/projects/<id>/share-links/` & `GET /api/v1/share/<token>/` — Create, resolve, and revoke Client Presentation Share Links (`FR-080`, `FR-081`).

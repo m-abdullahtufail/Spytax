@@ -131,13 +131,37 @@ class SurveyAsset(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="source_files")
     file_name = models.CharField(max_length=255)
+    file = models.FileField(upload_to="source_plans/%Y/%m/", blank=True)
     file_format = models.CharField(max_length=30, default="PDF")
     assigned_level_number = models.IntegerField(default=0)
     scale_px_per_unit = models.FloatField(default=12.5)
     rotation_deg = models.FloatField(default=0.0)
     processing_status = models.CharField(max_length=40, default="REVIEWED")
     uncertain_detections = models.JSONField(default=list, blank=True)
+    analysis_data = models.JSONField(default=dict, blank=True)
     uploaded_at = models.DateTimeField(auto_now_add=True)
+
+
+class MoodBoardItem(models.Model):
+    """Persistent project references and notes for review and future design prompts."""
+    class ItemType(models.TextChoices):
+        IMAGE = "IMAGE", "Image Reference"
+        NOTE = "NOTE", "Design Note"
+        LINK = "LINK", "External Reference Link"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="moodboard_items")
+    item_type = models.CharField(max_length=12, choices=ItemType.choices, default=ItemType.NOTE)
+    title = models.CharField(max_length=160)
+    notes = models.TextField(blank=True, default="")
+    source_url = models.URLField(blank=True, default="")
+    image = models.ImageField(upload_to="moodboard/%Y/%m/", blank=True)
+    selected_for_ai = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at", "-created_at"]
 
 
 class Building(models.Model):

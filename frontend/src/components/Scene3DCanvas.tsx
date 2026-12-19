@@ -48,6 +48,7 @@ interface Scene3DCanvasProps {
   onMoveObjectCommit?: (objectId: string, newX: number, newZ: number, newRotationY: number) => void;
   units: string;
   forceWalkthrough?: boolean;
+  onWalkthroughModeChange?: (active: boolean) => void;
   showCommentPins?: boolean;
   comments?: Array<{ id: string; author_name: string; target_label: string; body: string; target_id?: string }>;
 }
@@ -735,6 +736,7 @@ export function Scene3DCanvas({
   onMoveObjectCommit,
   units,
   forceWalkthrough = false,
+  onWalkthroughModeChange,
   showCommentPins = false,
   comments = [],
 }: Scene3DCanvasProps) {
@@ -751,6 +753,7 @@ export function Scene3DCanvas({
 
   useEffect(() => {
     setWalkthroughMode(forceWalkthrough);
+    onWalkthroughModeChange?.(forceWalkthrough);
   }, [forceWalkthrough]);
 
   // Preserve camera position across state updates so editing never resets the user's view
@@ -1471,6 +1474,11 @@ export function Scene3DCanvas({
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.isContentEditable || target?.matches("input, textarea, select, [role='textbox']")) return;
+      if (walkthroughRef.current && ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) {
+        e.preventDefault();
+      }
       keysPressedRef.current[e.code] = true;
     };
 
@@ -1495,11 +1503,13 @@ export function Scene3DCanvas({
     window.addEventListener("resize", handleResize);
 
     let animId = 0;
+    const walkthroughClock = new THREE.Clock();
     const animate = () => {
       animId = requestAnimationFrame(animate);
+      const frameSeconds = Math.min(walkthroughClock.getDelta(), 0.05);
 
       if (walkthroughRef.current) {
-        const moveSpeed = 0.22;
+        const moveSpeed = 7.0 * frameSeconds;
         const forward = new THREE.Vector3(
           -Math.sin(yawRef.current),
           0,
@@ -1526,6 +1536,7 @@ export function Scene3DCanvas({
         }
 
         if (delta.lengthSq() > 0) {
+          delta.normalize().multiplyScalar(moveSpeed);
           const candidate = camera.position.clone().add(delta);
           const hitBox = collisionBoxesRef.current.find(
             (b) =>
@@ -1665,7 +1676,11 @@ export function Scene3DCanvas({
           <Button
             size="sm"
             variant={walkthroughMode ? "default" : "outline"}
-            onClick={() => setWalkthroughMode((v) => !v)}
+            onClick={() => setWalkthroughMode((v) => {
+              const next = !v;
+              onWalkthroughModeChange?.(next);
+              return next;
+            })}
           >
             <Footprints className="h-3.5 w-3.5" />
             {walkthroughMode ? "Exit Walkthrough" : "Walkthrough (WASD)"}
